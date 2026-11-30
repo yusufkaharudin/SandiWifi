@@ -1,0 +1,83 @@
+name: Build Buka Router
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  android:
+    name: Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cari folder proyek Android
+        id: cari
+        run: |
+          ls *.zip >/dev/null 2>&1 && for z in *.zip; do unzip -q -o "$z"; done
+          D=""
+          for f in $(find . -name settings.gradle -not -path './.git/*'); do
+            d=$(dirname "$f")
+            if [ -f "$d/app/build.gradle" ]; then D="$d"; break; fi
+          done
+          if [ -z "$D" ]; then
+            echo "Folder android/app tidak ditemukan. Isi repository:"
+            find . -not -path './.git*' | head -100
+            exit 1
+          fi
+          echo "Proyek Android ada di: $D"
+          echo "dir=$D" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+      - name: Build APK
+        working-directory: ${{ steps.cari.outputs.dir }}
+        run: gradle assembleDebug --no-daemon
+      - name: Ambil APK
+        run: cp "${{ steps.cari.outputs.dir }}/app/build/outputs/apk/debug/app-debug.apk" BukaRouter.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BukaRouter-Android
+          path: BukaRouter.apk
+
+  ios:
+    name: iOS IPA (belum ditandatangani)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cari folder proyek iOS
+        id: cari
+        run: |
+          ls *.zip >/dev/null 2>&1 && for z in *.zip; do unzip -q -o "$z"; done
+          f=$(find . -name project.yml -not -path './.git/*' | head -n1)
+          if [ -z "$f" ]; then
+            echo "File ios/project.yml tidak ditemukan. Isi repository:"
+            find . -not -path './.git*' | head -100
+            exit 1
+          fi
+          echo "Proyek iOS ada di: $(dirname "$f")"
+          echo "dir=$(dirname "$f")" >> "$GITHUB_OUTPUT"
+      - name: Pasang XcodeGen
+        run: brew install xcodegen || true
+      - name: Buat proyek Xcode
+        working-directory: ${{ steps.cari.outputs.dir }}
+        run: xcodegen generate
+      - name: Build app
+        working-directory: ${{ steps.cari.outputs.dir }}
+        run: |
+          xcodebuild -project BukaRouter.xcodeproj -target BukaRouter \
+            -sdk iphoneos -configuration Release SYMROOT="$PWD/build" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+      - name: Kemas jadi IPA
+        working-directory: ${{ steps.cari.outputs.dir }}
+        run: |
+          mkdir -p Payload
+          cp -R build/Release-iphoneos/BukaRouter.app Payload/
+          zip -qr "$GITHUB_WORKSPACE/BukaRouter.ipa" Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BukaRouter-iOS
+          path: BukaRouter.ipa
